@@ -18,6 +18,9 @@ Browser-based game project. Single self-contained file: `space_shooter.html` —
 ### Mutable canvas dimensions
 `let W, H` — set by resolution choice in `applySetupAndStart()`. `seedBackground()` must be called after changing W/H to re-seed stars and nebulae. All game logic references W/H dynamically.
 
+### Difficulty system (DIFFICULTIES object + selectedDiff)
+Three options (Z/X/C on setup screen): `easy`, `normal`, `hard`. Each defines `enemySpeedMult`, `fireRateMult`, `playerHpBonus`. Applied in `spawnEnemy()` to enemy `vx` and `fireTimer`, and in `startGame()` to `player.maxHp`.
+
 ### Resolution options (RESOLUTIONS array)
 - 900×550 Standard, 1280×720 HD, Fullscreen (window.innerWidth × window.innerHeight + `canvas.requestFullscreen()`)
 
@@ -62,6 +65,16 @@ Three ships selectable on startup screen (Q/W/E keys):
 
 ### Collision system
 Uses **reverse index loops** (`for i = arr.length-1; i >= 0; i--`) so splicing mid-loop is safe. Bullet damage reads `b.damage` (default 1, 2 with double powerup). AOE blast called before bullet splice.
+
+### Web Audio (no external files)
+All sounds synthesized via Web Audio API. `ac()` lazily creates the `AudioContext`. `playTone(opts)` creates an oscillator + gain envelope; `playNoise(dur, gain, freq, q)` creates filtered noise. Named wrappers: `sndShoot`, `sndSpread`, `sndEnemyDie`, `sndBigBoom`, `sndPlayerHit`, `sndShield`, `sndCollect`, `sndLevelUp`, `sndGameOver`, `sndBossAlert`. Audio context is resumed on first user gesture (keydown, click, or touchstart).
+
+### Touch controls
+`touchEnabled` flag set on first touchstart. `touch` object tracks two independent touch points:
+- Left half of canvas → virtual joystick (`stickId`, `stickOx/y`, `stickX/Y` normalized -1 to 1)
+- Right half → fire button (`fireId`, `firing`)
+
+`drawTouchControls()` renders the joystick ring + nub and fire button; only shown when `touchEnabled`. Movement in `update()` checks both `keys[]` and `touch.stickX/Y`. Shooting checks `keys['Space'] || touch.firing`.
 
 ### Particle subtypes
 `spark`, `smoke`, `ring` — unified in `particles[]`, aged and drawn each frame.
