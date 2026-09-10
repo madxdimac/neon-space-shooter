@@ -7,26 +7,36 @@
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
 body { background:#000; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh; font-family:'Courier New',monospace; overflow:hidden; }
-canvas { border:2px solid #0ff; box-shadow: 0 0 30px #0ff, 0 0 60px #0ff4; display:block; touch-action:none; }
+canvas { border:2px solid #0ff; box-shadow: 0 0 30px #0ff, 0 0 60px #0ff4; display:block; touch-action:none; max-width:100vw; max-height:100vh; }
 canvas.fs { border:none; box-shadow:none; }
 #ui { color:#0ff; font-size:13px; margin-top:8px; text-shadow:0 0 8px #0ff; }
+#rotate { position:fixed; inset:0; z-index:10; background:#000; display:none;
+  flex-direction:column; align-items:center; justify-content:center; gap:20px;
+  color:#0ff; text-align:center; text-shadow:0 0 12px #0ff; padding:24px; }
+#rotate.show { display:flex; }
+#rotate .phone { width:60px; height:100px; border:3px solid #0ff; border-radius:12px;
+  box-shadow:0 0 20px #0ff, inset 0 0 12px rgba(0,255,255,0.4);
+  animation:rot 1.8s ease-in-out infinite; }
+#rotate h2 { font-size:20px; letter-spacing:2px; }
+#rotate p { font-size:13px; color:rgba(0,255,255,0.55); }
+@keyframes rot { 0%,40% { transform:rotate(0deg); } 60%,100% { transform:rotate(-90deg); } }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="ui">NEON SPACE SHOOTER &nbsp;|&nbsp; WASD/ARROWS: Move &nbsp;|&nbsp; SPACE: Fire</div>
+<div id="rotate">
+  <div class="phone"></div>
+  <h2>ROTATE YOUR DEVICE</h2>
+  <p>Neon Space Shooter is played in landscape mode</p>
+</div>
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 const uiEl = document.getElementById('ui');
+const rotateEl = document.getElementById('rotate');
 
 // ─── CONFIG ────────────────────────────────────────────────────────────────
-const RESOLUTIONS = [
-  { label:'900×550',   w:900,  h:550,  tag:'Standard',  fs:false },
-  { label:'1280×720',  w:1280, h:720,  tag:'HD',         fs:false },
-  { label:'Fullscreen',w:0,    h:0,    tag:'Fullscreen', fs:true  },
-];
-
 const SHIPS = {
   viper:  { label:'VIPER',  speed:6.5, maxHp:2, hue:80,  w:42, h:20, style:'viper',  desc:'Sleek & Fast'  },
   falcon: { label:'FALCON', speed:4.0, maxHp:3, hue:190, w:44, h:24, style:'falcon', desc:'Balanced'       },
@@ -63,7 +73,8 @@ const STAR_LAYERS = [
 // ─── GLOBALS ───────────────────────────────────────────────────────────────
 let W = 900, H = 550;
 let state = 'setup';
-let selectedRes = 0, selectedShip = 'falcon', selectedDiff = 'normal';
+let deviceIsMobile = false;
+let selectedShip = 'falcon', selectedDiff = 'normal';
 let score = 0, hiScore = 0, level = 1, frame = 0;
 
 let stars = [], nebulae = [];
@@ -101,9 +112,6 @@ const keys = {};
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
   if (state === 'setup') {
-    if (e.code==='Digit1') selectedRes=0;
-    if (e.code==='Digit2') selectedRes=1;
-    if (e.code==='Digit3') selectedRes=2;
     if (e.code==='KeyQ') selectedShip='viper';
     if (e.code==='KeyW') selectedShip='falcon';
     if (e.code==='KeyE') selectedShip='titan';
@@ -121,35 +129,102 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
 
+// ─── DISPLAY / RESOLUTION (auto-detected) ──────────────────────────────────
+let _isMobileCached = null;
+function detectMobile() {
+  if (_isMobileCached !== null) return _isMobileCached;
+  const ua = navigator.userAgent || '';
+  let m = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Silk/i.test(ua);
+  // iPadOS 13+ masquerades as desktop Safari — catch it via touch points
+  if (!m && /Mac/.test(ua) && navigator.maxTouchPoints > 1) m = true;
+  if (!m && window.matchMedia) {
+    m = window.matchMedia('(pointer: coarse)').matches &&
+        window.matchMedia('(hover: none)').matches;
+  }
+  _isMobileCached = m;
+  return m;
+}
+
+// Resolve the canvas size from the actual device viewport.
+// Mobile always plays widescreen (long edge = width) so play is landscape-only;
+// desktop/laptop fills the window, capped so large monitors stay framed.
+function computeAutoResolution() {
+  const isMobile = detectMobile();
+  const vw = Math.round(window.innerWidth);
+  const vh = Math.round(window.innerHeight);
+  if (isMobile) {
+    return { w: Math.max(vw, vh), h: Math.min(vw, vh), fs: true, isMobile: true };
+  }
+  const margin = 8;
+  const uiH = (uiEl && uiEl.offsetHeight ? uiEl.offsetHeight : 24) + 12;
+  return {
+    w: Math.max(640, Math.min(vw - margin * 2, 1600)),
+    h: Math.max(400, Math.min(vh - uiH - margin * 2, 900)),
+    fs: false, isMobile: false,
+  };
+}
+
+function applyAutoResolution() {
+  const r = computeAutoResolution();
+  W = r.w; H = r.h;
+  deviceIsMobile = r.isMobile;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width  = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (r.fs) {
+    canvas.classList.add('fs');
+    canvas.style.width = ''; canvas.style.height = '';
+    if (uiEl) uiEl.style.display = 'none';
+  } else {
+    canvas.classList.remove('fs');
+    canvas.style.width = W + 'px'; canvas.style.height = '';
+    if (uiEl) uiEl.style.display = '';
+  }
+  seedBackground();
+}
+
+// True while a mobile device is held in portrait — gameplay is gated until rotated.
+function updateRotateGate() {
+  const show = deviceIsMobile && window.innerHeight > window.innerWidth;
+  rotateEl.classList.toggle('show', show);
+  return show;
+}
+
+let _viewportTid = 0;
+function onViewportChange() {
+  clearTimeout(_viewportTid);
+  _viewportTid = setTimeout(() => {
+    // Re-fit only outside active play, so entities are never left off-screen.
+    if (state === 'setup' || state === 'upgrades') applyAutoResolution();
+    updateRotateGate();
+  }, 150);
+}
+window.addEventListener('resize', onViewportChange);
+window.addEventListener('orientationchange', onViewportChange);
+
 // ─── SETUP / GAME FLOW ─────────────────────────────────────────────────────
 function applySetupAndStart() {
   ac(); resumeAudio();
-  const res = RESOLUTIONS[selectedRes];
-  if (res.fs) {
-    W = window.innerWidth;
-    H = window.innerHeight;
-    canvas.classList.add('fs');
-    uiEl.style.display = 'none';
-    canvas.requestFullscreen().catch(()=>{});
-  } else {
-    W = res.w; H = res.h;
-    canvas.classList.remove('fs');
-    uiEl.style.display = '';
+  if (updateRotateGate()) return;              // ignore launch while portrait
+  applyAutoResolution();
+  if (deviceIsMobile) {
+    const el = document.documentElement;
+    if (el.requestFullscreen) el.requestFullscreen().catch(()=>{});
+    try {
+      if (screen.orientation && screen.orientation.lock)
+        screen.orientation.lock('landscape').catch(()=>{});
+    } catch (e) {}
   }
-  canvas.width = W;
-  canvas.height = H;
-  seedBackground();
   state = 'upgrades';
 }
 
 function goToSetup() {
-  document.exitFullscreen().catch(()=>{});
-  canvas.classList.remove('fs');
-  uiEl.style.display = '';
-  W = 900; H = 550;
-  canvas.width = W; canvas.height = H;
-  selectedRes = 0; selectedShip = 'falcon'; selectedDiff = 'normal';
-  seedBackground();
+  if (document.fullscreenElement && document.exitFullscreen)
+    document.exitFullscreen().catch(()=>{});
+  try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+  selectedShip = 'falcon'; selectedDiff = 'normal';
+  applyAutoResolution();
   state = 'setup';
 }
 
@@ -298,6 +373,7 @@ canvas.addEventListener('touchstart', e => {
   e.preventDefault();
   touchEnabled = true;
   resumeAudio();
+  if (updateRotateGate()) return;              // portrait lock — wait for rotation
   if (state === 'setup')    { applySetupAndStart(); return; }
   if (state === 'upgrades') { startGame(); return; }
   if (state === 'dead')     { goToSetup(); return; }
@@ -873,21 +949,42 @@ function drawSetupScreen() {
   ctx.fillText('SELECT OPTIONS AND PRESS SPACE TO LAUNCH', W/2, H*0.26);
   ctx.restore();
 
-  // Left panel: Resolution
+  // Left panel: Display (auto-detected from the device)
   const lx = W*0.27;
   ctx.save();
   ctx.fillStyle = 'rgba(0,255,255,0.7)';
   ctx.shadowColor = '#0ff'; ctx.shadowBlur = 8;
   ctx.font = 'bold 13px Courier New';
   ctx.textAlign = 'center';
-  ctx.fillText('RESOLUTION', lx, H*0.30-8);
+  ctx.fillText('DISPLAY', lx, H*0.30-8);
   ctx.restore();
 
-  const resColors = [hsl(180,100,60), hsl(150,100,60), hsl(300,100,60)];
-  RESOLUTIONS.forEach((res, i) => {
-    const bcy = H*0.30+i*52;
-    drawOptionBox(lx, bcy, 200, 44, selectedRes===i, String(i+1), res.label, res.tag, resColors[i]);
+  const info = computeAutoResolution();
+  const dispRows = [
+    ['DEVICE', info.isMobile ? 'MOBILE' : 'DESKTOP / LAPTOP'],
+    ['RESOLUTION', info.w + '×' + info.h + ' (auto)'],
+    ['MODE', info.isMobile ? 'LANDSCAPE LOCK' : 'FIT WINDOW'],
+  ];
+  const dRowH = 40, dbw = 250, dbx = lx - dbw/2, dby = H*0.30;
+  ctx.save();
+  ctx.shadowColor = '#0ff'; ctx.shadowBlur = 10;
+  ctx.fillStyle = 'rgba(0,255,255,0.05)';
+  ctx.strokeStyle = 'rgba(0,255,255,0.5)';
+  ctx.lineWidth = 1.5;
+  roundRect(dbx, dby, dbw, dRowH*dispRows.length + 10, 8);
+  ctx.fill(); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.textAlign = 'left';
+  dispRows.forEach((row, i) => {
+    const ry = dby + 12 + i*dRowH;
+    ctx.fillStyle = 'rgba(0,255,255,0.55)';
+    ctx.font = 'bold 10px Courier New';
+    ctx.fillText(row[0], dbx+14, ry+8);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 13px Courier New';
+    ctx.fillText(row[1], dbx+14, ry+24);
   });
+  ctx.restore();
 
   // Right panel: Ship
   const rx = W*0.73;
@@ -982,7 +1079,7 @@ function drawSetupScreen() {
   ctx.fillStyle = 'rgba(255,255,255,0.3)';
   ctx.font = '11px Courier New';
   ctx.textAlign = 'center';
-  ctx.fillText('1/2/3: resolution   Q/W/E: ship   Z/X/C: difficulty', W/2, H*0.97);
+  ctx.fillText('Q/W/E: ship   Z/X/C: difficulty   ·   display auto-detected', W/2, H*0.97);
 }
 
 function drawGameOver() {
@@ -1482,6 +1579,7 @@ function drawUpgradesScreen() {
 
 // ─── MAIN LOOP ─────────────────────────────────────────────────────────────
 function loop() {
+  if (updateRotateGate()) { requestAnimationFrame(loop); return; }
   if (state === 'setup') {
     drawSetupScreen();
   } else if (state === 'upgrades') {
@@ -1502,9 +1600,8 @@ function loop() {
 }
 
 // ─── INIT ──────────────────────────────────────────────────────────────────
-canvas.width = W;
-canvas.height = H;
-seedBackground();
+applyAutoResolution();
+updateRotateGate();
 loop();
 </script>
 </body>

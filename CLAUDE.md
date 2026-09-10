@@ -11,15 +11,28 @@ Browser-based game project. Single self-contained file: `space_shooter.html` —
 ### State machine
 `state` global: `'setup'` → `'upgrades'` → `'play'` → `'dead'` → `'setup'` (loop).
 
-- **`'setup'`**: startup screen — player picks resolution, ship, and difficulty before playing
+- **`'setup'`**: startup screen — player picks ship and difficulty before playing; resolution is auto-detected (shown read-only in the DISPLAY panel)
 - **`'upgrades'`**: reference screen showing all powerups with descriptions; SPACE/tap proceeds to play
 - **`'play'`**: main game loop
 - **`'dead'`**: game over overlay; SPACE returns to `'setup'`
 
-`applySetupAndStart()` applies canvas/resolution settings and sets `state = 'upgrades'`. `startGame()` sets `state = 'play'`.
+`applySetupAndStart()` locks in the auto-detected resolution (and, on mobile, requests fullscreen + landscape orientation lock) and sets `state = 'upgrades'`. `startGame()` sets `state = 'play'`.
 
 ### Mutable canvas dimensions
-`let W, H` — set by resolution choice in `applySetupAndStart()`. `seedBackground()` must be called after changing W/H to re-seed stars and nebulae. All game logic references W/H dynamically.
+`let W, H` — logical canvas size, set by `applyAutoResolution()`. `seedBackground()` must be called after changing W/H to re-seed stars and nebulae (`applyAutoResolution()` does this). All game logic references W/H dynamically.
+
+### Auto resolution detection
+No manual resolution picker. `computeAutoResolution()` reads `window.innerWidth/innerHeight` and `detectMobile()` (UA regex + iPadOS touch check + `(pointer:coarse)`/`(hover:none)` media queries, cached in `_isMobileCached`):
+- **Desktop/laptop**: fills the window minus the neon border + HUD strip, capped at 1600×900 so large monitors stay framed. Bordered canvas, `#ui` strip visible.
+- **Mobile**: always widescreen — `w = max(vw,vh)`, `h = min(vw,vh)` — so play is landscape-only. Adds `.fs` class (no border), hides `#ui`.
+
+`applyAutoResolution()` sets W/H, sizes the canvas bitmap at `devicePixelRatio` (capped 2) for crisp rendering via `ctx.setTransform(dpr,0,0,dpr,0,0)`, toggles `.fs`, and re-seeds the background. Called on init, on `goToSetup()`, and (debounced) on `resize`/`orientationchange` — but only while `state` is `'setup'`/`'upgrades'`, never mid-play, so entities are never left off-screen.
+
+### Orientation lock (`#rotate` overlay + `updateRotateGate()`)
+DOM overlay (`#rotate`, `position:fixed`, animated CSS phone icon), shown via `.show` class whenever `deviceIsMobile && innerHeight > innerWidth`. `updateRotateGate()` is called at the top of `loop()` (returns early, freezing the game — `update()` never runs, `frame` doesn't advance) and guards `applySetupAndStart()` and the canvas `touchstart` handler so a portrait tap can't launch.
+
+### Resolution (legacy note)
+The `RESOLUTIONS` array and `selectedRes` / `Digit1-3` setup keys were removed in favor of auto-detection.
 
 ### Difficulty system (DIFFICULTIES object + selectedDiff)
 Three options (Z/X/C on setup screen): `easy`, `normal`, `hard`. Each defines `enemySpeedMult`, `fireRateMult`, `playerHpBonus`, `dropRate`, `bossDrops`. Applied in `spawnEnemy()` to enemy `vx` and `fireTimer`, in `startGame()` to `player.maxHp`, and in `dropPowerup()` for drop chance and boss drop count.
@@ -29,9 +42,6 @@ Three options (Z/X/C on setup screen): `easy`, `normal`, `hard`. Each defines `e
 | easy | 0.55 | 0.47 | 2 | 35% | 4 |
 | normal | 0.85 | 0.85 | 0 | 28% | 3 |
 | hard | 1.19 | 1.32 | 0 | 20% | 3 |
-
-### Resolution options (RESOLUTIONS array)
-- 900×550 Standard, 1280×720 HD, Fullscreen (window.innerWidth × window.innerHeight + `canvas.requestFullscreen()`)
 
 ### Ship system (SHIPS object)
 Three ships selectable on startup screen (Q/W/E keys):
