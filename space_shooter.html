@@ -70,6 +70,8 @@ const STAR_LAYERS = [
   { count:25, speed:1.1, size:2.0, alpha:0.9 },
 ];
 
+const PARTICLE_CAP = 420;
+
 // ─── GLOBALS ───────────────────────────────────────────────────────────────
 let W = 900, H = 550;
 let state = 'setup';
@@ -168,10 +170,12 @@ function applyAutoResolution() {
   const r = computeAutoResolution();
   W = r.w; H = r.h;
   deviceIsMobile = r.isMobile;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width  = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // Render at logical resolution (1 backing-store pixel per CSS pixel). This is a
+  // shadowBlur-heavy neon design; scaling the backing store by devicePixelRatio
+  // quadruples fill cost on a 200%-scaled panel (Surface, Retina) and makes the
+  // boss scene stutter. CSS upscales the canvas to fill the screen instead.
+  canvas.width  = W;
+  canvas.height = H;
   if (r.fs) {
     canvas.classList.add('fs');
     canvas.style.width = ''; canvas.style.height = '';
@@ -487,6 +491,9 @@ function drawBossShip(e) {
   grad.addColorStop(0.4, hsl(e.hue,90,45));
   grad.addColorStop(1, hsl(e.hue,70,30));
 
+  // Single glow pass for the whole ship — body fill + outline share one shadow.
+  ctx.shadowColor = hsl(e.hue,100,60);
+  ctx.shadowBlur = 14;
   ctx.beginPath();
   ctx.moveTo(-e.w/2, 0);
   ctx.lineTo(-e.w/4, -e.h/2);
@@ -497,13 +504,12 @@ function drawBossShip(e) {
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
-  ctx.shadowColor = hsl(e.hue,100,60);
-  ctx.shadowBlur = 20;
   ctx.strokeStyle = hsl(e.hue,100,70);
   ctx.lineWidth = 2;
   ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  // eye
+  // eye (no shadow pass — the body glow already reads as lit)
   e.eyePhase = (e.eyePhase||0) + 0.05;
   const eyeX = e.w*0.1;
   ctx.beginPath();
@@ -513,8 +519,6 @@ function drawBossShip(e) {
   ctx.beginPath();
   ctx.ellipse(eyeX+Math.cos(e.eyePhase)*3, Math.sin(e.eyePhase)*4, 5, 5, 0, 0, Math.PI*2);
   ctx.fillStyle = hsl(e.hue,100,70);
-  ctx.shadowColor = hsl(e.hue,100,60);
-  ctx.shadowBlur = 12;
   ctx.fill();
 
   ctx.restore();
@@ -533,8 +537,6 @@ function drawBossShip(e) {
   ctx.fill();
 
   ctx.fillStyle = hsl(e.hue,100,70);
-  ctx.shadowColor = hsl(e.hue,100,60);
-  ctx.shadowBlur = 8;
   ctx.font = 'bold 10px Courier New';
   ctx.textAlign = 'center';
   ctx.fillText('BOSS', e.x, by-4);
@@ -1223,7 +1225,7 @@ function update() {
       const e = enemies[ei];
       if (Math.abs(b.x-e.x)<(b.w/2+e.w/2) && Math.abs(b.y-e.y)<(e.h/2+4)) {
         e.hp -= b.damage;
-        burst(b.x, b.y, b.hue, 6, 0.6);
+        burst(b.x, b.y, b.hue, 3, 0.6);
         if (b.aoe) aoeBlast(b.x, b.y, b.damage, b.hue);
         bullets.splice(bi, 1);
         hitEnemy = true;
@@ -1317,19 +1319,23 @@ function update() {
     else if (p.type==='smoke') { p.x+=p.vx; p.y+=p.vy; p.size*=1.04; }
     else if (p.type==='ring') { p.r += p.maxR/p.maxLife*1.5; }
   }
+  // Hard cap so sustained fire (e.g. hammering the boss) can't balloon the array
+  // and tank the frame rate. Oldest particles are closest to expiring anyway.
+  if (particles.length > PARTICLE_CAP) particles.splice(0, particles.length - PARTICLE_CAP);
 }
 
 // ─── DRAW (play state) ─────────────────────────────────────────────────────
 function draw() {
   drawBackground();
 
-  // Particles
+  // Particles — sparks and smoke are drawn in one bulk pass with no per-particle
+  // save/restore or shadowBlur (the dominant cost when hundreds pile up). Rings
+  // are few (one per explosion) so they keep their glow.
+  ctx.save();
+  ctx.shadowBlur = 0;
   particles.forEach(p => {
     const t = p.life/p.maxLife;
-    ctx.save();
     if (p.type==='spark') {
-      ctx.shadowColor = hsl(p.hue,100,60);
-      ctx.shadowBlur = 8;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.size*t, 0, Math.PI*2);
       ctx.fillStyle = hsl(p.hue,100,70,t);
@@ -1347,9 +1353,10 @@ function draw() {
       ctx.strokeStyle = hsl(p.hue,100,70,t*0.8);
       ctx.lineWidth = 2.5*t;
       ctx.stroke();
+      ctx.shadowBlur = 0;
     }
-    ctx.restore();
   });
+  ctx.restore();
 
   // Enemies
   enemies.forEach(e => drawEnemy(e));
@@ -1379,19 +1386,18 @@ function draw() {
     ctx.restore();
   });
 
-  // Enemy bullets
+  // Enemy bullets — flat halo disc + bright core, no per-bullet shadowBlur or
+  // gradient. The boss streams ~10 of these at once; the old path was a
+  // save/restore + shadow pass + gradient allocation for each, every frame.
   enemyBullets.forEach(b => {
-    ctx.save();
-    ctx.shadowColor = hsl(b.hue,100,60);
-    ctx.shadowBlur = 12;
-    const rg = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
-    rg.addColorStop(0, hsl(b.hue,100,85));
-    rg.addColorStop(1, hsl(b.hue,100,50,0));
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r*2.2, 0, Math.PI*2);
+    ctx.fillStyle = hsl(b.hue,100,55,0.25);
+    ctx.fill();
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.r, 0, Math.PI*2);
-    ctx.fillStyle = rg;
+    ctx.fillStyle = hsl(b.hue,100,85);
     ctx.fill();
-    ctx.restore();
   });
 
   // Powerups

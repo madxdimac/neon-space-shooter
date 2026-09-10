@@ -26,7 +26,7 @@ No manual resolution picker. `computeAutoResolution()` reads `window.innerWidth/
 - **Desktop/laptop**: fills the window minus the neon border + HUD strip, capped at 1600×900 so large monitors stay framed. Bordered canvas, `#ui` strip visible.
 - **Mobile**: always widescreen — `w = max(vw,vh)`, `h = min(vw,vh)` — so play is landscape-only. Adds `.fs` class (no border), hides `#ui`.
 
-`applyAutoResolution()` sets W/H, sizes the canvas bitmap at `devicePixelRatio` (capped 2) for crisp rendering via `ctx.setTransform(dpr,0,0,dpr,0,0)`, toggles `.fs`, and re-seeds the background. Called on init, on `goToSetup()`, and (debounced) on `resize`/`orientationchange` — but only while `state` is `'setup'`/`'upgrades'`, never mid-play, so entities are never left off-screen.
+`applyAutoResolution()` sets W/H, sizes the canvas backing store at **logical resolution** (`canvas.width = W`, no devicePixelRatio scaling — this is a shadowBlur-heavy design and 2×/3× backing stores tank fill rate; CSS upscales the canvas to fill the screen), toggles `.fs`, and re-seeds the background. Called on init, on `goToSetup()`, and (debounced) on `resize`/`orientationchange` — but only while `state` is `'setup'`/`'upgrades'`, never mid-play, so entities are never left off-screen.
 
 ### Orientation lock (`#rotate` overlay + `updateRotateGate()`)
 DOM overlay (`#rotate`, `position:fixed`, animated CSS phone icon), shown via `.show` class whenever `deviceIsMobile && innerHeight > innerWidth`. `updateRotateGate()` is called at the top of `loop()` (returns early, freezing the game — `update()` never runs, `frame` doesn't advance) and guards `applySetupAndStart()` and the canvas `touchstart` handler so a portrait tap can't launch.
