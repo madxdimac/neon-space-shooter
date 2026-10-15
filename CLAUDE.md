@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Browser-based game project. Single self-contained file: `space_shooter.html` — no build step, no server required. Open directly in any browser.
 
+`icon.svg` is the source for the game icon (FALCON ship, neon style). It's embedded in `space_shooter.html`'s `<head>` as a base64 data-URI favicon so the game stays single-file — if you edit `icon.svg`, regenerate that data URI.
+
 ## Architecture: space_shooter.html
 
 ### State machine
